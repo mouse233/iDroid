@@ -182,10 +182,10 @@ final class Ui {
     void addGroupItem(LinearLayout group, View item) {
         item.setTag(item.getTag() != null ? item.getTag() : "group_item");
         group.addView(item);
-        updateGroupShapes(group);
+        scheduleGroupShapes(group);
     }
 
-    /** Mark a view as a segmented group item and re-apply outer/inner corner radii to the whole group. */
+    /** Mark a view as a segmented group item; its corner radii follow once the group settles. */
     private void addRowToGroup(LinearLayout group, View row) {
         if ("framed_card".equals(group.getTag())) {
             if (group.getChildCount() > 0) separator(group);
@@ -194,7 +194,24 @@ final class Ui {
         }
         if (row.getTag() == null) row.setTag("group_item");
         group.addView(row);
-        updateGroupShapes(group);
+        scheduleGroupShapes(group);
+    }
+
+    /**
+     * Defer the corner recompute to the next layout pass instead of rebuilding every preceding
+     * row's background on each insertion. Live search adds up to 80 rows per keystroke: running
+     * the full walk per insert is O(n²) drawable allocations on the UI thread; posting one
+     * coalesced update per group makes the whole page build O(n).
+     */
+    private static final int GROUP_SHAPES_TAG = 0x7f0b0001;
+
+    private void scheduleGroupShapes(LinearLayout group) {
+        if (Boolean.TRUE.equals(group.getTag(GROUP_SHAPES_TAG))) return;
+        group.setTag(GROUP_SHAPES_TAG, Boolean.TRUE);
+        group.post(() -> {
+            group.setTag(GROUP_SHAPES_TAG, null);
+            updateGroupShapes(group);
+        });
     }
 
     private boolean isGroupItem(View v) {
@@ -358,12 +375,21 @@ final class Ui {
         t.setPadding(dp(16), dp(6), dp(16), dp(4));
     }
 
-    /** A line of a check: v0.1 typographic mark in the verdict colour, label, and finding. */
-    void check(LinearLayout body, CharSequence label, String finding, int color) {
+    /** The verdict of a check row, named independently of any palette colour. */
+    enum Verdict { OK, WARN, ERROR, INFO }
+
+    /**
+     * A line of a check: a typographic mark for the verdict, the label, and the finding.
+     * The glyph follows {@code verdict}, never the colour: info and ok share a palette
+     * value, so deriving the mark from the colour would show a success tick for a step
+     * that is still to do.
+     */
+    void check(LinearLayout body, CharSequence label, String finding, int color, Verdict verdict) {
         LinearLayout row = new LinearLayout(a);
         row.setTag("setting:" + label);
         TextView mark = new TextView(a);
-        mark.setText(color == ok ? "✓" : color == error ? "✕" : "!");
+        mark.setText(verdict == Verdict.OK ? "✓" : verdict == Verdict.ERROR ? "✕"
+                : verdict == Verdict.WARN ? "!" : "i");
         mark.setTextColor(color);
         mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         mark.setTypeface(Typeface.DEFAULT_BOLD);
@@ -379,11 +405,19 @@ final class Ui {
         words.addView(l);
         TextView f = new TextView(a);
         f.setText(words(finding));
-        f.setTextColor(color == ok ? textSecondary : color);
+        f.setTextColor(verdict == Verdict.OK ? textSecondary : color);
         f.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         words.addView(f);
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         body.addView(row, wrap(dp(16)));
+    }
+
+    /** Colour-only overload, kept for callers that pass a verdict colour: the glyph
+     *  follows the colour exactly as before (ok/error are unambiguous), and every other
+     *  colour reads as a warning. New callers should pass an explicit {@link Verdict}. */
+    void check(LinearLayout body, CharSequence label, String finding, int color) {
+        check(body, label, finding, color,
+                color == ok ? Verdict.OK : color == error ? Verdict.ERROR : Verdict.WARN);
     }
 
     /**
@@ -597,6 +631,20 @@ final class Ui {
             row.setBackground(ripple());
             row.setContentDescription(labels[i]);
             row.setSelected(selected);
+            // The row is what a screen reader lands on: give it the radio-button's class
+            // name and checked state, as the old accessibility delegate did, or the
+            // single-choice semantics live only on a decorative, unfocusable child.
+            row.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
+                @Override
+                public void onInitializeAccessibilityNodeInfo(View host,
+                        android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(android.widget.RadioButton.class.getName());
+                    info.setCheckable(true);
+                    info.setChecked(host.isSelected());
+                    info.setClickable(true);
+                }
+            });
 
             android.widget.RadioButton radio = new android.widget.RadioButton(a);
             radio.setChecked(selected);
@@ -604,6 +652,7 @@ final class Ui {
             radio.setClickable(false);
             radio.setFocusable(false);
             radio.setBackground(null);
+            radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             rlp.rightMargin = dp(12);

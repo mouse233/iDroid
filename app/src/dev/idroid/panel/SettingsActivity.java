@@ -146,6 +146,9 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // Each instance owns its window: a brightness changed on a subpage must follow us
+        // back, not snap Home to the override it was created with.
+        WindowBrightness.apply(this);
         if (!isFinishing() && (AppLanguage.needsRefresh(this)
                 || appliedThemeMode != ThemePrefs.mode(this)
                 || appliedMonet != ThemePrefs.monet(this))) {
@@ -176,6 +179,21 @@ public final class SettingsActivity extends Activity {
         }
         if (lanDetail != null) lanDetail.setText(lanSummary());
         if (locationDetail != null) locationDetail.setText(locationSummary());
+        // An async operation started by another instance may have finished while this one
+        // was covered (its callback went to the finished instance). Adopt the shared state.
+        if (checking || updateFinished) {
+            if (updateDetail != null) applyUpdateResult(updateDetail);
+        }
+        if (collecting || logsFinished) {
+            if (logsDetail != null) applyLogsResult(logsDetail);
+        }
+        // Home survives a subpage visit, so its index can go stale: a setting changed on the
+        // subpage may have hidden (or revealed) a control the index still offers. Rebuild it
+        // and re-apply the query when returning, instead of serving the old results.
+        if (resumedOnce && page == Page.MAIN) {
+            buildSearchIndex();
+            filterHome(homeQuery);
+        }
         resumedOnce = true;
     }
 
@@ -188,6 +206,14 @@ public final class SettingsActivity extends Activity {
         super.onStop();
     }
     private static boolean checking, collecting, shuttingDown;
+    // The outcome of the last finished operation, kept beside the guards above so a newly
+    // opened instance of the same page can show the result instead of a stale "checking…".
+    private static boolean updateFinished;
+    private static String updateFinishError;
+    private static UpdateCheck.Release updateFinishRelease;
+    private static boolean logsFinished;
+    private static boolean logsFinishOk;
+    private static String logsFinishError;
 
     @Override
     protected void onActivityResult(int request, int result, android.content.Intent data) {
@@ -590,10 +616,30 @@ public final class SettingsActivity extends Activity {
             if (!entry.searchText.contains(q)) continue;
             if (shown >= 80) break;
             ui.leadingRow(homeResults, entry.icon, entry.color,
-                    entry.title, entry.category, null, v -> go(entry.page, entry.targetTitle));
+                    entry.title, entry.category, null,
+                    v -> openSearchResult(entry.page, entry.targetTitle));
             shown++;
         }
         return shown;
+    }
+
+    /**
+     * Open a search result. A result that lives on Home itself (the shutdown row) is revealed
+     * in place: the query is cleared so the home rows come back, then the row is scrolled to.
+     * Routing it through go(Page.MAIN) would finish() this activity and exit Settings, which
+     * is only right for a real Back press.
+     */
+    private void openSearchResult(Page targetPage, String targetTitle) {
+        if (targetPage != Page.MAIN) {
+            go(targetPage, targetTitle);
+            return;
+        }
+        homeQuery = "";
+        filterHome("");
+        if (targetTitle != null) {
+            final String wanted = targetTitle;
+            scroll.post(() -> revealSetting(wanted));
+        }
     }
 
     /** Case- and accent-insensitive folding so a query reaches translations without exact accents. */
@@ -891,6 +937,12 @@ public final class SettingsActivity extends Activity {
             indexOption(getString(themeRes), Page.DISPLAY, themeTitle,
                     "theme appearance " + searchTranslations(themeRes),
                     R.drawable.ic_ui_home_display, indigo);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            indexSetting(R.string.settings_color_style,
+                    "dynamic color monet wallpaper palette 动态取色 壁纸 取色 "
+                            + searchTranslations(R.string.settings_color_style_detail),
+                    Page.DISPLAY, R.drawable.ic_ui_home_display, indigo);
         }
         indexSetting(R.string.settings_appearance,
                 "appearance theme look style 外观 主题 样式", Page.DISPLAY,
@@ -1714,7 +1766,7 @@ public final class SettingsActivity extends Activity {
         logsDetail = ui.row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail),
                 R.string.settings_logs_help, v -> shareLogs());
         row(g, getString(R.string.logs_text), getString(R.string.logs_text_detail), v -> previewLogs());
-        if (collecting) logsDetail.setText(R.string.logs_collecting);
+        if (collecting || logsFinished) applyLogsResult(logsDetail);
         g = group(getString(R.string.settings_developer_diagnostics));
         if (current.ios()) {
             row(g, getString(R.string.net_check), getString(R.string.net_check_detail),
@@ -3025,7 +3077,7 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout g = group(null);
         updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
-        if (checking) updateDetail.setText(R.string.update_checking);
+        if (checking || updateFinished) applyUpdateResult(updateDetail);
         ui.switchRow(g, getString(R.string.settings_beta), getString(R.string.settings_beta_detail), UpdateCheck.beta(this),
                 (button, checked) -> {
                     UpdateCheck.setBeta(this, checked);
@@ -3099,27 +3151,40 @@ public final class SettingsActivity extends Activity {
     private void checkUpdate() {
         if (checking) return;
         checking = true;
+        updateFinished = false;
         if (updateDetail != null) {
             updateDetail.setText(R.string.update_checking);
             updateDetail.setTextColor(GREY);
         }
         UpdateCheck.check(this, (newer, error) -> {
             checking = false;
-            if (isFinishing() || isDestroyed()) return;
-            if (updateDetail != null) {
-                if (error != null) {
-                    updateDetail.setText(getString(R.string.update_failed, error));
-                    updateDetail.setTextColor(RED);
-                } else if (newer == null) {
-                    updateDetail.setText(getString(R.string.update_latest, version()));
-                    updateDetail.setTextColor(GREEN);
-                } else {
-                    updateDetail.setText(getString(R.string.update_available, newer.version));
-                    updateDetail.setTextColor(GREEN);
-                }
+            updateFinished = true;
+            updateFinishError = error;
+            updateFinishRelease = newer;
+            if (!isFinishing() && !isDestroyed()) {
+                if (updateDetail != null) applyUpdateResult(updateDetail);
+                if (newer != null) UpdateCheck.offer(this, newer, false);
             }
-            if (newer != null) UpdateCheck.offer(this, newer, false);
         });
+    }
+
+    /** Show the shared checking/result state on a row, whichever instance started the check. */
+    private void applyUpdateResult(TextView detail) {
+        if (checking) {
+            detail.setText(R.string.update_checking);
+            detail.setTextColor(GREY);
+            return;
+        }
+        if (updateFinishError != null) {
+            detail.setText(getString(R.string.update_failed, updateFinishError));
+            detail.setTextColor(RED);
+        } else if (updateFinishRelease == null) {
+            detail.setText(getString(R.string.update_latest, version()));
+            detail.setTextColor(GREEN);
+        } else {
+            detail.setText(getString(R.string.update_available, updateFinishRelease.version));
+            detail.setTextColor(GREEN);
+        }
     }
 
     /** Read only when opened. No archive, saved history or share intent. */
@@ -3184,6 +3249,7 @@ public final class SettingsActivity extends Activity {
     private void shareLogs() {
         if (collecting) return;
         collecting = true;
+        logsFinished = false;
         if (logsDetail != null) {
             logsDetail.setText(R.string.logs_collecting);
             logsDetail.setTextColor(GREY);
@@ -3201,14 +3267,26 @@ public final class SettingsActivity extends Activity {
             final String err = error;
             runOnUiThread(() -> {
                 collecting = false;
+                logsFinished = true;
+                logsFinishOk = z != null;
+                logsFinishError = err;
                 if (isFinishing() || isDestroyed()) return;
-                if (logsDetail != null) {
-                    logsDetail.setText(z != null ? getString(R.string.settings_logs_detail) : getString(R.string.logs_failed, err));
-                    logsDetail.setTextColor(z != null ? GREY : RED);
-                }
+                if (logsDetail != null) applyLogsResult(logsDetail);
                 if (z != null) LogShare.share(this, z);
             });
         }, "logs").start();
+    }
+
+    /** Show the shared collecting/result state on a row, whichever instance started it. */
+    private void applyLogsResult(TextView detail) {
+        if (collecting) {
+            detail.setText(R.string.logs_collecting);
+            detail.setTextColor(GREY);
+            return;
+        }
+        detail.setText(logsFinishOk ? getString(R.string.settings_logs_detail)
+                : getString(R.string.logs_failed, logsFinishError));
+        detail.setTextColor(logsFinishOk ? GREY : RED);
     }
 
     private void feedback() {

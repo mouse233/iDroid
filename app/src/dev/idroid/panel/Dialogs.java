@@ -136,6 +136,7 @@ final class Dialogs {
         private final View backdrop;
         private final int cardWidth;
         private final MaxHeightScrollView bodyScroll;
+        private final LinearLayout buttonBar;
         private final boolean hasButtonBar;
 
         Modal(Context context, Builder b) {
@@ -253,15 +254,17 @@ final class Dialogs {
             if (negative != null) negative.setTextColor(textSecondary);
 
             if (count > 0) {
-                LinearLayout buttons = new LinearLayout(context);
-                buttons.setOrientation(LinearLayout.HORIZONTAL);
-                buttons.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-                buttons.setPadding(dp(16), dp(8), dp(16), dp(12));
-                card.addView(buttons, new LinearLayout.LayoutParams(
+                buttonBar = new LinearLayout(context);
+                buttonBar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+                buttonBar.setPadding(dp(16), dp(8), dp(16), dp(12));
+                card.addView(buttonBar, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-                addButton(buttons, neutral, count);
-                addButton(buttons, negative, count);
-                addButton(buttons, positive, count);
+                addButton(buttonBar, neutral, count);
+                addButton(buttonBar, negative, count);
+                addButton(buttonBar, positive, count);
+                layoutButtonBar();
+            } else {
+                buttonBar = null;
             }
 
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
@@ -336,6 +339,47 @@ final class Dialogs {
             parent.addView(button, lp);
         }
 
+        /**
+         * Stack the actions vertically when their natural widths (plus the bar's own
+         * padding and the inter-button gaps) exceed the card's inner width, so a narrow
+         * screen or a long translation can never clip the positive action off the edge.
+         * Re-run after every layout: font-scale changes re-measure wider.
+         */
+        private void layoutButtonBar() {
+            if (buttonBar == null) return;
+            int available = Math.max(0, cardWidth - dp(16) * 2);
+            int totalWidth = 0;
+            for (int i = 0; i < buttonBar.getChildCount(); i++) {
+                View child = buttonBar.getChildAt(i);
+                child.measure(
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                totalWidth += child.getMeasuredWidth() + (i > 0 ? dp(4) : 0);
+            }
+            boolean stacked = totalWidth > available;
+            buttonBar.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            for (int i = 0; i < buttonBar.getChildCount(); i++) {
+                View child = buttonBar.getChildAt(i);
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) child.getLayoutParams();
+                lp.leftMargin = stacked ? 0 : (i > 0 ? dp(4) : 0);
+                lp.topMargin = stacked && i > 0 ? dp(4) : 0;
+                if (stacked) lp.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                else if (lp.width == LinearLayout.LayoutParams.MATCH_PARENT)
+                    lp.width = LinearLayout.LayoutParams.WRAP_CONTENT;
+                child.setLayoutParams(lp);
+            }
+            buttonBar.requestLayout();
+        }
+
+        /** The action bar's measured height at the card width (0 when there are no actions). */
+        private int actionBarHeight() {
+            if (buttonBar == null) return 0;
+            buttonBar.measure(
+                    View.MeasureSpec.makeMeasureSpec(cardWidth, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            return buttonBar.getMeasuredHeight();
+        }
+
         Button getButton(int whichButton) {
             if (whichButton == DialogInterface.BUTTON_POSITIVE) return positive;
             if (whichButton == DialogInterface.BUTTON_NEGATIVE) return negative;
@@ -382,7 +426,8 @@ final class Dialogs {
 
         /**
          * Reserves the card's margins, title (measured after wrapping at the card width) and
-         * fixed button bar before giving the rest of the window height to the body scroller.
+         * the measured action bar before giving the rest of the window height to the body
+         * scroller, so a stacked or large-font action bar can never push the dialog off-screen.
          */
         private void updateBodyLimit() {
             int titleHeight = 0;
@@ -393,8 +438,8 @@ final class Dialogs {
                         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
                 titleHeight = titleView.getMeasuredHeight();
             }
-            int buttonBarHeight = hasButtonBar ? dp(50) + Math.max(1, dp(1)) : 0;
-            int reserved = dp(24) * 2 + dp(19) + titleHeight + buttonBarHeight + dp(4);
+            layoutButtonBar();
+            int reserved = dp(24) * 2 + dp(19) + titleHeight + actionBarHeight() + dp(4);
             bodyScroll.setMaxHeight(Math.max(0, usableWindowSize()[1] - reserved));
         }
 
