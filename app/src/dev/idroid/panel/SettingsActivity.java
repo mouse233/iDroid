@@ -158,6 +158,13 @@ public final class SettingsActivity extends Activity {
         }
         if (!isFinishing() && appliedModel != null
                 && !appliedModel.equals(Device.current(this).model)) {
+            if (logsPendingZip != null && !Device.current(this).model.equals(logsFinishModel)) {
+                logsPendingZip = null;
+                logsFinished = false;
+                logsFinishModel = null;
+                logsFinishOk = false;
+                logsFinishError = null;
+            }
             if (!available(page)) finish();
             else recreate();
             return;
@@ -230,8 +237,12 @@ public final class SettingsActivity extends Activity {
     private static String updateFinishError;
     private static UpdateCheck.Release updateFinishRelease;
     private static boolean updateOfferPending;
-    // The outcome of the last finished log collection, kept for the same reason.
+    // The originating device model and outcome of the last finished log collection, kept
+    // for the same reason so a pending share or status never crosses to another device.
+    private static int logsSeq;
+    private static String collectingModel;
     private static boolean logsFinished;
+    private static String logsFinishModel;
     private static boolean logsFinishOk;
     private static String logsFinishError;
     private static java.io.File logsPendingZip;
@@ -261,8 +272,23 @@ public final class SettingsActivity extends Activity {
         UpdateCheck.offer(target, release, false);
     }
 
+    private static void clearLogsResult() {
+        logsSeq++;
+        collecting = false;
+        collectingModel = null;
+        logsFinished = false;
+        logsFinishModel = null;
+        logsFinishOk = false;
+        logsFinishError = null;
+        logsPendingZip = null;
+    }
+
     private static void deliverPendingLogShare(SettingsActivity target) {
         if (logsPendingZip == null) return;
+        if (!Device.current(target).model.equals(logsFinishModel)) {
+            clearLogsResult();
+            return;
+        }
         java.io.File zip = logsPendingZip;
         logsPendingZip = null;
         LogShare.share(target, zip);
@@ -3346,9 +3372,13 @@ public final class SettingsActivity extends Activity {
 
     /** The logs in an archive (LogShare), made on a thread of its own, then the share sheet. */
     private void shareLogs() {
-        if (collecting) return;
+        final String model = Device.current(this).model;
+        if (collecting && (collectingModel == null || model.equals(collectingModel))) return;
+        final int seq = ++logsSeq;
         collecting = true;
+        collectingModel = model;
         logsFinished = false;
+        logsFinishModel = null;
         logsFinishOk = false;
         logsFinishError = null;
         logsPendingZip = null;
@@ -3368,8 +3398,20 @@ public final class SettingsActivity extends Activity {
             final java.io.File z = zip;
             final String err = error;
             runOnUiThread(() -> {
+                if (seq != logsSeq) return;
                 collecting = false;
+                collectingModel = null;
+                if (!model.equals(Device.current(app).model)) {
+                    clearLogsResult();
+                    SettingsActivity target = activeInstance();
+                    if (target != null && target.page == Page.SUPPORT && target.logsDetail != null) {
+                        target.logsDetail.setText(R.string.settings_logs_detail);
+                        target.logsDetail.setTextColor(target.GREY);
+                    }
+                    return;
+                }
                 logsFinished = true;
+                logsFinishModel = model;
                 logsFinishOk = z != null;
                 logsFinishError = err;
                 logsPendingZip = z;
@@ -3384,8 +3426,20 @@ public final class SettingsActivity extends Activity {
 
     /** Show the shared collecting/result state on a row, whichever instance started it. */
     private void applyLogsResult(TextView detail) {
+        String model = Device.current(this).model;
         if (collecting) {
+            if (collectingModel != null && !model.equals(collectingModel)) {
+                detail.setText(R.string.settings_logs_detail);
+                detail.setTextColor(GREY);
+                return;
+            }
             detail.setText(R.string.logs_collecting);
+            detail.setTextColor(GREY);
+            return;
+        }
+        if (!logsFinished || !model.equals(logsFinishModel)) {
+            clearLogsResult();
+            detail.setText(R.string.settings_logs_detail);
             detail.setTextColor(GREY);
             return;
         }
