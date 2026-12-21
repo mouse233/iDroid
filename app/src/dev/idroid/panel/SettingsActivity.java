@@ -31,7 +31,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -52,6 +51,10 @@ public final class SettingsActivity extends Activity {
     static final String SITE = "https://idroid.run";
     static final String SOURCE = "https://github.com/" + UpdateCheck.REPO;
 
+    private static final String EXTRA_PAGE = "page";
+    private static final String EXTRA_FOCUS = "focus";
+    private static final String EXTRA_TEXT_ASSET = "text";
+
     private Page page = Page.MAIN;
     private String homeQuery = "";
     private String focusSetting;
@@ -67,8 +70,6 @@ public final class SettingsActivity extends Activity {
     private boolean resumedOnce;
     private boolean micEnabled;
     private boolean restartingMac;
-    private boolean animateNextRender = true;
-    private boolean lastNavForward = true;
     private android.animation.ValueAnimator revealAnim;
     private View revealTarget;
     private android.graphics.drawable.Drawable revealRestoreBg;
@@ -244,13 +245,35 @@ public final class SettingsActivity extends Activity {
         setContentView(root);
 
         if (saved != null) {
-            page = Page.valueOf(saved.getString("page", Page.MAIN.name()));
-            if (!available(page)) page = Page.MAIN;  // the device may be another by now
+            page = parsePage(saved.getString("page", Page.MAIN.name()));
+            if (!available(page)) page = Page.MAIN;
             textAsset = saved.getString("text");
             showDesktopSetup = saved.getBoolean("desktop_setup", false);
+        } else {
+            Intent intent = getIntent();
+            if (intent != null && intent.hasExtra(EXTRA_PAGE)) {
+                page = parsePage(intent.getStringExtra(EXTRA_PAGE));
+                if (!available(page)) page = Page.MAIN;
+                textAsset = intent.getStringExtra(EXTRA_TEXT_ASSET);
+                focusSetting = intent.getStringExtra(EXTRA_FOCUS);
+                intent.removeExtra(EXTRA_FOCUS);
+            }
         }
-        if (Build.VERSION.SDK_INT >= 33) takeBack();
         render();
+        if (focusSetting != null) {
+            String wanted = focusSetting;
+            focusSetting = null;
+            scroll.postDelayed(() -> revealSetting(wanted), 180);
+        }
+    }
+
+    private static Page parsePage(String name) {
+        if (name == null) return Page.MAIN;
+        try {
+            return Page.valueOf(name);
+        } catch (IllegalArgumentException e) {
+            return Page.MAIN;
+        }
     }
 
     @Override
@@ -261,90 +284,24 @@ public final class SettingsActivity extends Activity {
         out.putBoolean("desktop_setup", showDesktopSetup);
     }
 
-    @android.annotation.TargetApi(33)
-    private void takeBack() {
-        if (Build.VERSION.SDK_INT >= 34) {
-            takePredictiveBack();
-        } else {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
-        }
-    }
-
-    @android.annotation.TargetApi(34)
-    private void takePredictiveBack() {
-        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                new android.window.OnBackAnimationCallback() {
-                    @Override public void onBackStarted(android.window.BackEvent e) {
-                        if (page == Page.MAIN) return;
-                        body.animate().cancel();
-                        title.animate().cancel();
-                    }
-                    @Override public void onBackProgressed(android.window.BackEvent e) {
-                        if (page == Page.MAIN) return;
-                        float p = e.getProgress();
-                        float dir = e.getSwipeEdge() == android.window.BackEvent.EDGE_RIGHT ? -1f : 1f;
-                        body.setTranslationX(dir * dp(28) * p);
-                        body.setScaleX(1f - 0.04f * p);
-                        body.setScaleY(1f - 0.04f * p);
-                        body.setAlpha(1f - 0.14f * p);
-                        title.setAlpha(1f - 0.18f * p);
-                    }
-                    @Override public void onBackCancelled() {
-                        if (page == Page.MAIN) return;
-                        android.view.animation.Interpolator ease =
-                                android.view.animation.AnimationUtils.loadInterpolator(
-                                        SettingsActivity.this, android.R.interpolator.fast_out_slow_in);
-                        body.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
-                                .setDuration(180).setInterpolator(ease).start();
-                        title.animate().alpha(1f).setDuration(180).setInterpolator(ease).start();
-                    }
-                    @Override public void onBackInvoked() {
-                        body.setScaleX(1f);
-                        body.setScaleY(1f);
-                        goBack();
-                    }
-                });
-    }
-
-    @Override
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {  // before Android 13
-        goBack();
-    }
-
     private void goBack() {
-        switch (page) {
-            case MAIN: finish(); return;
-            case TEXT: go(Page.LICENSES, null, false); return;
-            case LICENSES: go(Page.ABOUT, null, false); return;
-            default: go(Page.MAIN, null, false);
-        }
+        finish();
     }
 
     private void go(Page p) {
-        go(p, null, p != Page.MAIN);
+        go(p, null);
     }
 
     private void go(Page p, String focusTitle) {
-        go(p, focusTitle, p != Page.MAIN);
-    }
-
-    private void go(Page p, String focusTitle, boolean forward) {
-        page = p;
-        lastNavForward = forward;
-        homeQuery = "";
-        focusSetting = focusTitle;
-        hint = null;  // a choice's note belongs to the page it was made on
-        animateNextRender = true;
-        render();
-        scroll.scrollTo(0, 0);
-        if (focusSetting != null) {
-            String wanted = focusSetting;
-            focusSetting = null;
-            scroll.postDelayed(() -> revealSetting(wanted), 80);
+        if (p == Page.MAIN) {
+            finish();
+            return;
         }
+        Intent intent = new Intent(this, SettingsActivity.class);
+        intent.putExtra(EXTRA_PAGE, p.name());
+        if (focusTitle != null) intent.putExtra(EXTRA_FOCUS, focusTitle);
+        if (p == Page.TEXT && textAsset != null) intent.putExtra(EXTRA_TEXT_ASSET, textAsset);
+        startActivity(intent);
     }
 
     private void clearRevealHighlight() {
@@ -451,35 +408,6 @@ public final class SettingsActivity extends Activity {
             case TEXT: text(); break;
             case MAC_DESKTOP: macDesktop(); break;
         }
-        if (animateNextRender) {
-            animateNextRender = false;
-            animatePageIn();
-        }
-    }
-
-    /** Directional page transition using the system fast_out_slow_in curve; no bounce or stagger. */
-    private void animatePageIn() {
-        android.view.animation.Interpolator ease =
-                android.view.animation.AnimationUtils.loadInterpolator(
-                        this, android.R.interpolator.fast_out_slow_in);
-        float offsetX = dp(lastNavForward ? 24 : -24);
-        if (title != null) {
-            title.animate().cancel();
-            title.setAlpha(0f);
-            title.setTranslationX(offsetX * 0.4f);
-            title.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(ease).start();
-        }
-        if (back != null && page != Page.MAIN) {
-            back.animate().cancel();
-            back.setAlpha(0f);
-            back.animate().alpha(1f).setDuration(180).setInterpolator(ease).start();
-        }
-        body.animate().cancel();
-        body.setAlpha(0f);
-        body.setTranslationX(offsetX);
-        body.setTranslationY(0f);
-        body.animate().alpha(1f).translationX(0f).setDuration(220)
-                .setInterpolator(ease).start();
     }
 
     // ---- the pages ----
