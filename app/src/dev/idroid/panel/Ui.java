@@ -46,18 +46,18 @@ final class Ui {
 
     Ui(Activity a) {
         this.a = a;
-        bg = a.getColor(R.color.bg);
-        card = a.getColor(R.color.card);
-        line = a.getColor(R.color.line);
-        textPrimary = a.getColor(R.color.text_primary);
-        textSecondary = a.getColor(R.color.text_secondary);
-        accent = a.getColor(R.color.accent);
-        ok = a.getColor(R.color.ok);
-        info = a.getColor(R.color.info);
+        bg = ThemePrefs.bg(a);
+        card = ThemePrefs.card(a);
+        line = ThemePrefs.line(a);
+        textPrimary = ThemePrefs.textPrimary(a);
+        textSecondary = ThemePrefs.textSecondary(a);
+        accent = ThemePrefs.accent(a);
+        ok = ThemePrefs.ok(a);
+        info = ThemePrefs.info(a);
         warn = a.getColor(R.color.warn);
         error = a.getColor(R.color.error);
         radius = dp(16);
-        rowHeight = dp(62);
+        rowHeight = dp(56);
     }
 
     int dp(float v) {
@@ -155,7 +155,7 @@ final class Ui {
      */
     LinearLayout card(LinearLayout body, String heading, int stroke) {
         if (heading != null) {
-            TextView h = label(body, heading, 13, accent);
+            TextView h = label(body, heading, 12.5f, accent);
             h.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             h.setPadding(dp(16), dp(18), dp(16), dp(4));
             h.setTag("setting:" + heading);
@@ -321,10 +321,10 @@ final class Ui {
         }
         LinearLayout texts = new LinearLayout(a);
         texts.setOrientation(LinearLayout.VERTICAL);
-        TextView titleView = label(texts, label, 16.5f, textPrimary);
+        TextView titleView = label(texts, label, 16, textPrimary);
         titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         if (detail != null) {
-            TextView detailView = label(texts, detail, 14, textSecondary);
+            TextView detailView = label(texts, detail, 12.5f, textSecondary);
             detailView.setLineSpacing(0, 1.2f);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -352,10 +352,10 @@ final class Ui {
 
     /** A grey note at the foot of a group: sits cleanly on the canvas below the items. */
     void footer(LinearLayout card, CharSequence note) {
-        TextView t = label(card, note, 13.5f, textSecondary);
-        t.setLineSpacing(0, 1.25f);
+        TextView t = label(card, note, 12, textSecondary);
+        t.setLineSpacing(0, 1.3f);
         t.setTag("footer");
-        t.setPadding(dp(16), dp(8), dp(16), dp(4));
+        t.setPadding(dp(16), dp(6), dp(16), dp(4));
     }
 
     /** A line of a check: v0.1 typographic mark in the verdict colour, label, and finding. */

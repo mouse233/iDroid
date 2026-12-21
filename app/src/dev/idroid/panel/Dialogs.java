@@ -141,10 +141,10 @@ final class Dialogs {
         Modal(Context context, Builder b) {
             super(context, R.style.Idroid_Dialog_Transparent);
             this.context = context;
-            accent = context.getColor(R.color.accent);
-            textPrimary = context.getColor(R.color.text_primary);
-            textSecondary = context.getColor(R.color.text_secondary);
-            line = context.getColor(R.color.line);
+            accent = ThemePrefs.accent(context);
+            textPrimary = ThemePrefs.textPrimary(context);
+            textSecondary = ThemePrefs.textSecondary(context);
+            line = ThemePrefs.line(context);
             requestWindowFeature(Window.FEATURE_NO_TITLE);
             setCancelable(b.cancelable);
             if (b.cancelListener != null) setOnCancelListener(b.cancelListener);
@@ -158,7 +158,7 @@ final class Dialogs {
             LinearLayout card = new LinearLayout(context);
             card.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(context.getColor(R.color.card));
+            bg.setColor(ThemePrefs.card(context));
             bg.setCornerRadius(dp(24));
             card.setBackground(bg);
             card.setClipToOutline(true);

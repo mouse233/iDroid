@@ -64,6 +64,7 @@ public final class SettingsActivity extends Activity {
     private final java.util.Map<Integer, String> searchTranslationCache = new java.util.HashMap<>();
     private java.util.List<android.content.res.Resources> searchLocaleResources;
     private int appliedThemeMode = ThemePrefs.SYSTEM;
+    private boolean appliedMonet;
     private String appliedModel;
     private String textAsset;  // the TEXT page's: an asset of the APK (the licenses)
     private String hint;       // a choice just made, said under the card it belongs to
@@ -146,7 +147,8 @@ public final class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (!isFinishing() && (AppLanguage.needsRefresh(this)
-                || appliedThemeMode != ThemePrefs.mode(this))) {
+                || appliedThemeMode != ThemePrefs.mode(this)
+                || appliedMonet != ThemePrefs.monet(this))) {
             recreate();
             return;
         }
@@ -197,12 +199,14 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void attachBaseContext(android.content.Context base) {
         appliedThemeMode = ThemePrefs.mode(base);
+        appliedMonet = ThemePrefs.monet(base);
         // Keep both user choices: uiMode comes from ThemePrefs, the locale from AppLanguage.
         super.attachBaseContext(AppLanguage.wrap(ThemePrefs.wrap(base)));
     }
 
     @Override
     protected void onCreate(Bundle saved) {
+        if (ThemePrefs.monet(this)) setTheme(R.style.Theme_Idroid_Monet);
         super.onCreate(saved);
         appliedModel = Device.current(this).model;
         WindowBrightness.apply(this);
@@ -339,7 +343,7 @@ public final class SettingsActivity extends Activity {
         clearRevealHighlight();
         revealTarget = target;
         revealRestoreBg = target.getBackground();
-        final int accent = getColor(R.color.accent);
+        final int accent = ui.accent;
         final GradientDrawable pulse = new GradientDrawable();
         pulse.setCornerRadius(dp(8));
         pulse.setColor(accent & 0x00FFFFFF);
@@ -1385,6 +1389,16 @@ public final class SettingsActivity extends Activity {
         // iDroid's rendering, while these three choices only repaint the Android UI.
         LinearLayout appearance = group(getString(R.string.settings_appearance));
         themePicker(appearance);
+        if (Build.VERSION.SDK_INT >= 31) {
+            ui.switchRow(appearance, getString(R.string.settings_color_style),
+                    getString(R.string.settings_color_style_detail),
+                    ThemePrefs.monet(this),
+                    (button, checked) -> {
+                        if (ThemePrefs.monet(this) == checked) return;
+                        ThemePrefs.setMonet(this, checked);
+                        recreate();
+                    });
+        }
         Device current = Device.current(this);
         TextView phoneZoomDetail = null;
         PhoneDisplay phoneDisplay = null;
@@ -1784,7 +1798,7 @@ public final class SettingsActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(12), dp(16), dp(14));
         box.setTag("setting:" + getString(R.string.settings_theme));
-        TextView themeHeader = ui.label(box, getString(R.string.settings_theme), 16.5f, ui.textPrimary);
+        TextView themeHeader = ui.label(box, getString(R.string.settings_theme), 16, ui.textPrimary);
         themeHeader.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
 
         String[] labels = {
@@ -1822,7 +1836,7 @@ public final class SettingsActivity extends Activity {
             TextView item = new TextView(this);
             item.setText(labels[i]);
             item.setGravity(Gravity.CENTER);
-            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             item.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             item.setContentDescription(labels[i]);
             item.setTextColor(i == current ? ui.bg : ui.textSecondary);
@@ -1977,9 +1991,9 @@ public final class SettingsActivity extends Activity {
         edit.setTextColor(WHITE);
         edit.setHintTextColor(GREY);
         edit.setHint(defaultSerial);
-        final int accent = getColor(R.color.accent);
+        final int accent = ui.accent;
         final GradientDrawable fieldBg = new GradientDrawable();
-        fieldBg.setColor(getColor(R.color.dialog_input_fill));
+        fieldBg.setColor(ThemePrefs.inputFill(this));
         fieldBg.setCornerRadius(dp(8));
         fieldBg.setStroke(Math.max(1, dp(1)), ui.line);
         edit.setBackground(fieldBg);
