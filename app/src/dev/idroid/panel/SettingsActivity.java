@@ -68,6 +68,7 @@ public final class SettingsActivity extends Activity {
     private boolean micEnabled;
     private boolean restartingMac;
     private boolean animateNextRender = true;
+    private boolean lastNavForward = true;
     private android.animation.ValueAnimator revealAnim;
     private View revealTarget;
     private android.graphics.drawable.Drawable revealRestoreBg;
@@ -208,45 +209,35 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(8), dp(12), dp(16), dp(4));
+        bar.setMinimumHeight(dp(64));
+        bar.setPadding(dp(8), dp(8), dp(16), dp(8));
         back = new ImageView(this);
         back.setImageResource(R.drawable.ic_ui_back);
-        back.setColorFilter(GREEN);
+        back.setColorFilter(WHITE);
         back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        back.setPadding(dp(6), 0, dp(10), 0);
+        back.setPadding(dp(12), dp(12), dp(12), dp(12));
         back.setContentDescription(getString(R.string.back));
         back.setOnClickListener(v -> goBack());
-        back.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case android.view.MotionEvent.ACTION_DOWN:
-                    v.animate().cancel();
-                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(70).start();
-                    break;
-                case android.view.MotionEvent.ACTION_UP:
-                case android.view.MotionEvent.ACTION_CANCEL:
-                    v.animate().cancel();
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(120)
-                            .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
-                    break;
-                default:
-                    break;
-            }
-            return false;
-        });
-        bar.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        android.graphics.drawable.RippleDrawable backRipple = new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf((WHITE & 0x00FFFFFF) | 0x22000000), null,
+                new android.graphics.drawable.ColorDrawable(WHITE));
+        back.setBackground(backRipple);
+        bar.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
         title = new TextView(this);
-        title.setTextSize(28);
+        title.setTextSize(22);
         title.setTextColor(WHITE);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setPadding(dp(8), 0, 0, 0);
         bar.addView(title);
         root.addView(bar);
 
         scroll = new ScrollView(this);
         body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(8), dp(16), dp(24));
+        body.setPadding(dp(16), dp(4), dp(16), dp(24));
         scroll.addView(body);
         ui.column(body);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -272,7 +263,49 @@ public final class SettingsActivity extends Activity {
 
     @android.annotation.TargetApi(33)
     private void takeBack() {
-        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
+        if (Build.VERSION.SDK_INT >= 34) {
+            takePredictiveBack();
+        } else {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
+        }
+    }
+
+    @android.annotation.TargetApi(34)
+    private void takePredictiveBack() {
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                new android.window.OnBackAnimationCallback() {
+                    @Override public void onBackStarted(android.window.BackEvent e) {
+                        if (page == Page.MAIN) return;
+                        body.animate().cancel();
+                        title.animate().cancel();
+                    }
+                    @Override public void onBackProgressed(android.window.BackEvent e) {
+                        if (page == Page.MAIN) return;
+                        float p = e.getProgress();
+                        float dir = e.getSwipeEdge() == android.window.BackEvent.EDGE_RIGHT ? -1f : 1f;
+                        body.setTranslationX(dir * dp(28) * p);
+                        body.setScaleX(1f - 0.04f * p);
+                        body.setScaleY(1f - 0.04f * p);
+                        body.setAlpha(1f - 0.14f * p);
+                        title.setAlpha(1f - 0.18f * p);
+                    }
+                    @Override public void onBackCancelled() {
+                        if (page == Page.MAIN) return;
+                        android.view.animation.Interpolator ease =
+                                android.view.animation.AnimationUtils.loadInterpolator(
+                                        SettingsActivity.this, android.R.interpolator.fast_out_slow_in);
+                        body.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(180).setInterpolator(ease).start();
+                        title.animate().alpha(1f).setDuration(180).setInterpolator(ease).start();
+                    }
+                    @Override public void onBackInvoked() {
+                        body.setScaleX(1f);
+                        body.setScaleY(1f);
+                        goBack();
+                    }
+                });
     }
 
     @Override
@@ -284,18 +317,23 @@ public final class SettingsActivity extends Activity {
     private void goBack() {
         switch (page) {
             case MAIN: finish(); return;
-            case TEXT: go(Page.LICENSES); return;
-            case LICENSES: go(Page.ABOUT); return;
-            default: go(Page.MAIN);
+            case TEXT: go(Page.LICENSES, null, false); return;
+            case LICENSES: go(Page.ABOUT, null, false); return;
+            default: go(Page.MAIN, null, false);
         }
     }
 
     private void go(Page p) {
-        go(p, null);
+        go(p, null, p != Page.MAIN);
     }
 
     private void go(Page p, String focusTitle) {
+        go(p, focusTitle, p != Page.MAIN);
+    }
+
+    private void go(Page p, String focusTitle, boolean forward) {
         page = p;
+        lastNavForward = forward;
         homeQuery = "";
         focusSetting = focusTitle;
         hint = null;  // a choice's note belongs to the page it was made on
@@ -338,7 +376,7 @@ public final class SettingsActivity extends Activity {
         revealRestoreBg = target.getBackground();
         final int accent = getColor(R.color.accent);
         final GradientDrawable pulse = new GradientDrawable();
-        pulse.setCornerRadius(dp(14));
+        pulse.setCornerRadius(dp(8));
         pulse.setColor(accent & 0x00FFFFFF);
         target.setBackground(pulse);
         revealAnim = android.animation.ValueAnimator.ofFloat(0f, 1f, 0f, 1f, 0f, 1f, 0f);
@@ -386,9 +424,15 @@ public final class SettingsActivity extends Activity {
         body.removeAllViews();
         body.animate().cancel();
         body.setAlpha(1f);
+        body.setScaleX(1f);
+        body.setScaleY(1f);
+        body.setTranslationX(0f);
         body.setTranslationY(0f);
-        title.setTextSize(page == Page.MAIN ? 34 : 28);
-        if (back != null) back.setVisibility(page == Page.MAIN ? View.INVISIBLE : View.VISIBLE);
+        title.setTextSize(page == Page.MAIN ? 28 : 22);
+        title.setTypeface(page == Page.MAIN ? Typeface.DEFAULT_BOLD
+                : Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setPadding(dp(8), 0, 0, 0);
+        if (back != null) back.setVisibility(page == Page.MAIN ? View.GONE : View.VISIBLE);
         locationDetail = lanDetail = null;
         updateDetail = logsDetail = desktopDetail = macTouchDetail = null;
         rebuildIcons = null;
@@ -413,27 +457,28 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    /** Page switch polish: a short, quiet fade; no bounce or stagger. */
+    /** Directional page transition using the system fast_out_slow_in curve; no bounce or stagger. */
     private void animatePageIn() {
-        android.view.animation.DecelerateInterpolator ease =
-                new android.view.animation.DecelerateInterpolator(1.4f);
+        android.view.animation.Interpolator ease =
+                android.view.animation.AnimationUtils.loadInterpolator(
+                        this, android.R.interpolator.fast_out_slow_in);
+        float offsetX = dp(lastNavForward ? 24 : -24);
         if (title != null) {
             title.animate().cancel();
             title.setAlpha(0f);
-            title.setTranslationX(0f);
-            title.animate().alpha(1f).setDuration(140).setInterpolator(ease).start();
+            title.setTranslationX(offsetX * 0.4f);
+            title.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(ease).start();
         }
         if (back != null && page != Page.MAIN) {
             back.animate().cancel();
             back.setAlpha(0f);
-            back.setScaleX(1f);
-            back.setScaleY(1f);
-            back.animate().alpha(1f).setDuration(140).setInterpolator(ease).start();
+            back.animate().alpha(1f).setDuration(180).setInterpolator(ease).start();
         }
         body.animate().cancel();
         body.setAlpha(0f);
-        body.setTranslationY(dp(6));
-        body.animate().alpha(1f).translationY(0f).setDuration(180)
+        body.setTranslationX(offsetX);
+        body.setTranslationY(0f);
+        body.animate().alpha(1f).translationX(0f).setDuration(220)
                 .setInterpolator(ease).start();
     }
 
@@ -484,44 +529,41 @@ public final class SettingsActivity extends Activity {
         addHomeSearch();
         buildSearchIndex();
         Device current = Device.current(this);
-        // HyperOS-style category rows: each has a 35dp colour tile and its own glyph, while
-        // the page still follows the upstream category structure (one page per group).
-        final int purple = 0xFFAF52DE, indigo = 0xFF5E5CE6, green = 0xFF34C759,
-                blue = 0xFF168CFF, cyan = 0xFF18A9C7, orange = 0xFFFF9500,
-                grey = 0xFF8E8E93, red = 0xFFFF3B30;
+        // v0.1 minimalist category rows: monochrome icons on a flat card; red only for shutdown.
+        final int neutral = ui.textSecondary, destructive = ui.error;
         LinearLayout g = group(null);
-        ui.leadingRow(g, R.drawable.ic_ui_home_device, grey,
+        ui.leadingRow(g, R.drawable.ic_ui_home_device, neutral,
                 getString(R.string.settings_device),
                 current.name + " · " + current.system + " " + current.version, null,
                 v -> go(Page.DEVICE));
         if (current == Device.MAC)
-            desktopDetail = ui.leadingRow(g, R.drawable.ic_ui_home_desktop, blue,
+            desktopDetail = ui.leadingRow(g, R.drawable.ic_ui_home_desktop, neutral,
                     getString(R.string.mac_desktop_title), desktopSummary(), null,
                     v -> go(Page.MAC_DESKTOP));
-        ui.leadingRow(g, R.drawable.ic_ui_home_display, indigo,
+        ui.leadingRow(g, R.drawable.ic_ui_home_display, neutral,
                 getString(R.string.settings_cat_display), null, null, v -> go(Page.DISPLAY));
         if (available(Page.CONTROLS))
-            ui.leadingRow(g, R.drawable.ic_ui_home_controls, purple,
+            ui.leadingRow(g, R.drawable.ic_ui_home_controls, neutral,
                     getString(R.string.settings_cat_controls), null, null, v -> go(Page.CONTROLS));
         if (available(Page.APPS))
-            ui.leadingRow(g, R.drawable.ic_ui_home_apps, green,
+            ui.leadingRow(g, R.drawable.ic_ui_home_apps, neutral,
                     getString(R.string.settings_cat_apps), null, null, v -> go(Page.APPS));
         if (available(Page.HARDWARE))
-            ui.leadingRow(g, R.drawable.ic_ui_home_hardware, blue,
+            ui.leadingRow(g, R.drawable.ic_ui_home_hardware, neutral,
                     getString(R.string.settings_cat_hardware), null, null, v -> go(Page.HARDWARE));
-        ui.leadingRow(g, R.drawable.ic_ui_home_language, cyan,
+        ui.leadingRow(g, R.drawable.ic_ui_home_language, neutral,
                 getString(R.string.settings_language), AppLanguage.summary(this), null,
                 v -> go(Page.LANGUAGE));
         g = group(null);
-        ui.leadingRow(g, R.drawable.ic_ui_home_diagnostics, cyan,
+        ui.leadingRow(g, R.drawable.ic_ui_home_diagnostics, neutral,
                 getString(R.string.settings_cat_support), null, null, v -> go(Page.SUPPORT));
-        ui.leadingRow(g, R.drawable.ic_ui_home_update, orange,
+        ui.leadingRow(g, R.drawable.ic_ui_home_update, neutral,
                 getString(R.string.settings_cat_about), getString(R.string.settings_version, version()), null,
                 v -> go(Page.ABOUT));
         if (!deleting && Kernel.trash(this).exists())
             finishDeleting(null);  // what a deletion the app was ended in left
         g = group(null);
-        ui.leadingRow(g, R.drawable.ic_ui_home_vm, red,
+        ui.leadingRow(g, R.drawable.ic_ui_home_vm, destructive,
                 getString(R.string.settings_shutdown_all),
                 getString(R.string.settings_shutdown_all_detail), null,
                 v -> confirmShutdownAll());
@@ -539,18 +581,18 @@ public final class SettingsActivity extends Activity {
         box.setTag("home_search");
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(dp(15), 0, dp(15), 0);
+        box.setPadding(dp(14), 0, dp(14), 0);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(27));
-        bg.setColor(getColor(R.color.segment_track));
+        bg.setCornerRadius(dp(24));
+        bg.setColor(ui.card);
         box.setBackground(bg);
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_ui_search);
         icon.setColorFilter(ui.textSecondary);
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(21), dp(21));
-        iconParams.rightMargin = dp(9);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(19), dp(19));
+        iconParams.rightMargin = dp(10);
         box.addView(icon, iconParams);
 
         EditText query = new EditText(this);
@@ -574,9 +616,9 @@ public final class SettingsActivity extends Activity {
         box.addView(query, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
         params.topMargin = dp(4);
-        params.bottomMargin = dp(14);
+        params.bottomMargin = dp(10);
         body.addView(box, params);
     }
 
@@ -774,9 +816,9 @@ public final class SettingsActivity extends Activity {
         Device current = Device.current(this);
         boolean ios = current.ios();
         boolean phone = current == Device.PHONE;
-        int indigo = 0xFF5E5CE6, purple = 0xFFAF52DE, green = 0xFF34C759,
-                blue = 0xFF168CFF, cyan = 0xFF18A9C7, orange = 0xFFFF9500,
-                grey = 0xFF8E8E93, red = 0xFFFF3B30;
+        int grey = ui.textSecondary, red = ui.error;
+        int indigo = grey, purple = grey, green = grey,
+                blue = grey, cyan = grey, orange = grey;
 
         // DEVICE
         indexSetting(R.string.settings_device,
@@ -1449,12 +1491,15 @@ public final class SettingsActivity extends Activity {
         android.widget.SeekBar brightness = new android.widget.SeekBar(this);
         android.widget.Switch follow = WindowBrightness.controls(this, null, brightness);
         follow.setText(null);
-        ui.controlRow(g, getString(R.string.panel_brightness_follow), null, follow, null);
+        LinearLayout brightnessBlock = new LinearLayout(this);
+        brightnessBlock.setOrientation(LinearLayout.VERTICAL);
+        brightnessBlock.addView(ui.createRow(getString(R.string.panel_brightness_follow), null, follow, dp(10), dp(16), null));
         LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         bar.leftMargin = bar.rightMargin = dp(16);
         bar.bottomMargin = dp(12);
-        g.addView(brightness, bar);
+        brightnessBlock.addView(brightness, bar);
+        ui.addGroupItem(g, brightnessBlock);
         if (current == Device.PHONE) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             ui.switchRow(g, getString(R.string.panel_guest), getString(R.string.panel_guest_detail),
@@ -1803,7 +1848,8 @@ public final class SettingsActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(12), dp(16), dp(14));
         box.setTag("setting:" + getString(R.string.settings_theme));
-        ui.label(box, getString(R.string.settings_theme), 17, ui.textPrimary);
+        TextView themeHeader = ui.label(box, getString(R.string.settings_theme), 16.5f, ui.textPrimary);
+        themeHeader.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
 
         String[] labels = {
                 getString(R.string.theme_system),
@@ -1815,17 +1861,17 @@ public final class SettingsActivity extends Activity {
         android.widget.FrameLayout segments = new android.widget.FrameLayout(this);
         segments.setClipToOutline(true);
         GradientDrawable track = new GradientDrawable();
-        track.setColor(getColor(R.color.segment_track));
-        track.setCornerRadius(dp(10));
+        track.setColor(ui.bg);
+        track.setCornerRadius(dp(20));
         segments.setBackground(track);
 
         View thumb = new View(this);
         GradientDrawable pill = new GradientDrawable();
-        pill.setCornerRadius(dp(8));
-        pill.setColor(getColor(R.color.segment_selected));
+        pill.setCornerRadius(dp(17));
+        pill.setColor(ui.accent);
         thumb.setBackground(pill);
         android.widget.FrameLayout.LayoutParams thumbParams =
-                new android.widget.FrameLayout.LayoutParams(dp(100), dp(28), Gravity.START | Gravity.CENTER_VERTICAL);
+                new android.widget.FrameLayout.LayoutParams(dp(100), dp(34), Gravity.START | Gravity.CENTER_VERTICAL);
         segments.addView(thumb, thumbParams);
 
         LinearLayout labelRow = new LinearLayout(this);
@@ -1840,10 +1886,10 @@ public final class SettingsActivity extends Activity {
             TextView item = new TextView(this);
             item.setText(labels[i]);
             item.setGravity(Gravity.CENTER);
-            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             item.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             item.setContentDescription(labels[i]);
-            item.setTextColor(getColor(i == current ? R.color.text_primary : R.color.text_secondary));
+            item.setTextColor(i == current ? ui.bg : ui.textSecondary);
             android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
                     ColorStateList.valueOf(rippleColor), null,
                     new android.graphics.drawable.ColorDrawable(Color.WHITE));
@@ -1875,15 +1921,16 @@ public final class SettingsActivity extends Activity {
             View selected = items[current];
             android.view.ViewGroup.LayoutParams lp = thumb.getLayoutParams();
             lp.width = selected.getWidth();
+            lp.height = selected.getHeight();
             thumb.setLayoutParams(lp);
             thumb.setX(selected.getLeft());
         });
 
         LinearLayout.LayoutParams trackParams =
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
-        trackParams.topMargin = dp(10);
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+        trackParams.topMargin = dp(12);
         box.addView(segments, trackParams);
-        card.addView(box);
+        ui.addGroupItem(card, box);
     }
 
     private void animateThemeThumb(View thumb, View target) {
@@ -1894,8 +1941,9 @@ public final class SettingsActivity extends Activity {
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.2f))
                 .start();
         android.view.ViewGroup.LayoutParams lp = thumb.getLayoutParams();
-        if (lp.width != target.getWidth()) {
+        if (lp.width != target.getWidth() || lp.height != target.getHeight()) {
             lp.width = target.getWidth();
+            lp.height = target.getHeight();
             thumb.setLayoutParams(lp);
         }
     }
@@ -1903,7 +1951,7 @@ public final class SettingsActivity extends Activity {
     private void animateThemeText(TextView[] items, int selected) {
         for (int i = 0; i < items.length; i++) {
             final TextView item = items[i];
-            int target = getColor(i == selected ? R.color.text_primary : R.color.text_secondary);
+            int target = i == selected ? ui.bg : ui.textSecondary;
             android.animation.ValueAnimator color = android.animation.ValueAnimator.ofArgb(
                     item.getCurrentTextColor(), target);
             color.setDuration(130);
@@ -1996,11 +2044,11 @@ public final class SettingsActivity extends Activity {
         final int accent = getColor(R.color.accent);
         final GradientDrawable fieldBg = new GradientDrawable();
         fieldBg.setColor(getColor(R.color.dialog_input_fill));
-        fieldBg.setCornerRadius(dp(14));
-        fieldBg.setStroke(Math.max(1, dp(1)), getColor(R.color.glass_line));
+        fieldBg.setCornerRadius(dp(8));
+        fieldBg.setStroke(Math.max(1, dp(1)), ui.line);
         edit.setBackground(fieldBg);
         edit.setOnFocusChangeListener((v, focused) -> fieldBg.setStroke(
-                Math.max(1, dp(1)), focused ? accent : getColor(R.color.glass_line)));
+                Math.max(1, dp(1)), focused ? accent : ui.line));
         edit.setPadding(dp(14), 0, dp(14), 0);
         edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
@@ -2028,8 +2076,8 @@ public final class SettingsActivity extends Activity {
         random.setGravity(Gravity.CENTER);
         random.setStateListAnimator(null);
         GradientDrawable randomBg = new GradientDrawable();
-        randomBg.setColor((accent & 0x00FFFFFF) | 0x1F000000);
-        randomBg.setCornerRadius(dp(14));
+        randomBg.setColor(ui.card);
+        randomBg.setCornerRadius(dp(8));
         random.setBackground(new android.graphics.drawable.RippleDrawable(
                 ColorStateList.valueOf((accent & 0x00FFFFFF) | 0x33000000), randomBg, null));
         random.setOnClickListener(v -> {
