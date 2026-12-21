@@ -60,6 +60,7 @@ public final class SettingsActivity extends Activity {
     private String focusSetting;
     private TextView homeEmpty;
     private LinearLayout homeResults;
+    private EditText homeSearchInput;
     private final java.util.List<SearchEntry> searchIndex = new java.util.ArrayList<>();
     private final java.util.Map<Integer, String> searchTranslationCache = new java.util.HashMap<>();
     private java.util.List<android.content.res.Resources> searchLocaleResources;
@@ -180,12 +181,16 @@ public final class SettingsActivity extends Activity {
         if (lanDetail != null) lanDetail.setText(lanSummary());
         if (locationDetail != null) locationDetail.setText(locationSummary());
         // An async operation started by another instance may have finished while this one
-        // was covered (its callback went to the finished instance). Adopt the shared state.
-        if (checking || updateFinished) {
-            if (updateDetail != null) applyUpdateResult(updateDetail);
+        // was covered (or may finish while this one is active). Adopt state and deliver any
+        // one-time result once on this resumed page.
+        resumedInstance = new java.lang.ref.WeakReference<>(this);
+        if (page == Page.ABOUT) {
+            if (updateDetail != null && (checking || updateFinished)) applyUpdateResult(updateDetail);
+            deliverPendingUpdateOffer(this);
         }
-        if (collecting || logsFinished) {
-            if (logsDetail != null) applyLogsResult(logsDetail);
+        if (page == Page.SUPPORT) {
+            if (logsDetail != null && (collecting || logsFinished)) applyLogsResult(logsDetail);
+            deliverPendingLogShare(this);
         }
         // Home survives a subpage visit, so its index can go stale: a setting changed on the
         // subpage may have hidden (or revealed) a control the index still offers. Rebuild it
@@ -197,6 +202,13 @@ public final class SettingsActivity extends Activity {
         resumedOnce = true;
     }
 
+    @Override protected void onPause() {
+        if (resumedInstance.get() == this) {
+            resumedInstance = new java.lang.ref.WeakReference<>(null);
+        }
+        super.onPause();
+    }
+
     @Override protected void onStop() {
         HostPrivilege.removeListener(privilegeListener);
         diagnostics.pause();
@@ -206,14 +218,55 @@ public final class SettingsActivity extends Activity {
         super.onStop();
     }
     private static boolean checking, collecting, shuttingDown;
-    // The outcome of the last finished operation, kept beside the guards above so a newly
-    // opened instance of the same page can show the result instead of a stale "checking…".
+    private static java.lang.ref.WeakReference<SettingsActivity> resumedInstance =
+            new java.lang.ref.WeakReference<>(null);
+    // The channel and outcome of the latest update check, kept beside the guard so a newly
+    // opened About page reflects in-flight progress, receives completion live, and never
+    // shows results from a different beta channel.
+    private static int updateSeq;
+    private static boolean checkingBeta;
     private static boolean updateFinished;
+    private static boolean updateFinishBeta;
     private static String updateFinishError;
     private static UpdateCheck.Release updateFinishRelease;
+    private static boolean updateOfferPending;
+    // The outcome of the last finished log collection, kept for the same reason.
     private static boolean logsFinished;
     private static boolean logsFinishOk;
     private static String logsFinishError;
+    private static java.io.File logsPendingZip;
+
+    private static SettingsActivity activeInstance() {
+        SettingsActivity a = resumedInstance.get();
+        return (a != null && !a.isFinishing() && !a.isDestroyed()) ? a : null;
+    }
+
+    private static void clearUpdateResult() {
+        updateSeq++;
+        checking = false;
+        updateFinished = false;
+        updateFinishError = null;
+        updateFinishRelease = null;
+        updateOfferPending = false;
+    }
+
+    private static void deliverPendingUpdateOffer(SettingsActivity target) {
+        if (!updateOfferPending || updateFinishRelease == null) return;
+        if (updateFinishBeta != UpdateCheck.beta(target)) {
+            clearUpdateResult();
+            return;
+        }
+        UpdateCheck.Release release = updateFinishRelease;
+        updateOfferPending = false;
+        UpdateCheck.offer(target, release, false);
+    }
+
+    private static void deliverPendingLogShare(SettingsActivity target) {
+        if (logsPendingZip == null) return;
+        java.io.File zip = logsPendingZip;
+        logsPendingZip = null;
+        LogShare.share(target, zip);
+    }
 
     @Override
     protected void onActivityResult(int request, int result, android.content.Intent data) {
@@ -430,6 +483,7 @@ public final class SettingsActivity extends Activity {
         if (back != null) back.setVisibility(page == Page.MAIN ? View.GONE : View.VISIBLE);
         locationDetail = lanDetail = null;
         updateDetail = logsDetail = desktopDetail = macTouchDetail = null;
+        homeSearchInput = null;
         rebuildIcons = null;
         padZoomShown = null;
         switch (page) {
@@ -562,6 +616,7 @@ public final class SettingsActivity extends Activity {
         box.addView(icon, iconParams);
 
         EditText query = new EditText(this);
+        homeSearchInput = query;
         query.setBackground(null);
         query.setHint(R.string.settings_search_hint);
         query.setHintTextColor(ui.textSecondary);
@@ -634,8 +689,12 @@ public final class SettingsActivity extends Activity {
             go(targetPage, targetTitle);
             return;
         }
-        homeQuery = "";
-        filterHome("");
+        if (homeSearchInput != null) {
+            homeSearchInput.setText("");
+        } else {
+            homeQuery = "";
+            filterHome("");
+        }
         if (targetTitle != null) {
             final String wanted = targetTitle;
             scroll.post(() -> revealSetting(wanted));
@@ -3081,7 +3140,15 @@ public final class SettingsActivity extends Activity {
         ui.switchRow(g, getString(R.string.settings_beta), getString(R.string.settings_beta_detail), UpdateCheck.beta(this),
                 (button, checked) -> {
                     UpdateCheck.setBeta(this, checked);
-                    if (checked) button.post(this::checkUpdate);  // what turning it on is for
+                    if (checked) {
+                        button.post(this::checkUpdate);  // what turning it on is for
+                    } else {
+                        clearUpdateResult();
+                        if (updateDetail != null) {
+                            updateDetail.setText(getString(R.string.settings_version, version()));
+                            updateDetail.setTextColor(GREY);
+                        }
+                    }
                 });
         ui.footer(g, getString(R.string.settings_beta_note));
         paragraph(getString(R.string.about_body));
@@ -3149,29 +3216,61 @@ public final class SettingsActivity extends Activity {
     // ---- what the rows do ----
 
     private void checkUpdate() {
-        if (checking) return;
+        final boolean beta = UpdateCheck.beta(this);
+        if (checking && checkingBeta == beta) return;
+        final int seq = ++updateSeq;
         checking = true;
+        checkingBeta = beta;
         updateFinished = false;
+        updateFinishError = null;
+        updateFinishRelease = null;
+        updateOfferPending = false;
         if (updateDetail != null) {
             updateDetail.setText(R.string.update_checking);
             updateDetail.setTextColor(GREY);
         }
+        final android.content.Context app = getApplicationContext();
         UpdateCheck.check(this, (newer, error) -> {
+            if (seq != updateSeq) return;
             checking = false;
+            if (beta != UpdateCheck.beta(app)) {
+                clearUpdateResult();
+                SettingsActivity target = activeInstance();
+                if (target != null && target.page == Page.ABOUT && target.updateDetail != null) {
+                    target.updateDetail.setText(target.getString(R.string.settings_version, target.version()));
+                    target.updateDetail.setTextColor(target.GREY);
+                }
+                return;
+            }
             updateFinished = true;
+            updateFinishBeta = beta;
             updateFinishError = error;
             updateFinishRelease = newer;
-            if (!isFinishing() && !isDestroyed()) {
-                if (updateDetail != null) applyUpdateResult(updateDetail);
-                if (newer != null) UpdateCheck.offer(this, newer, false);
+            updateOfferPending = (newer != null);
+            SettingsActivity target = activeInstance();
+            if (target != null && target.page == Page.ABOUT) {
+                if (target.updateDetail != null) target.applyUpdateResult(target.updateDetail);
+                deliverPendingUpdateOffer(target);
             }
         });
     }
 
     /** Show the shared checking/result state on a row, whichever instance started the check. */
     private void applyUpdateResult(TextView detail) {
+        boolean beta = UpdateCheck.beta(this);
         if (checking) {
+            if (checkingBeta != beta) {
+                detail.setText(getString(R.string.settings_version, version()));
+                detail.setTextColor(GREY);
+                return;
+            }
             detail.setText(R.string.update_checking);
+            detail.setTextColor(GREY);
+            return;
+        }
+        if (!updateFinished || updateFinishBeta != beta) {
+            clearUpdateResult();
+            detail.setText(getString(R.string.settings_version, version()));
             detail.setTextColor(GREY);
             return;
         }
@@ -3250,6 +3349,9 @@ public final class SettingsActivity extends Activity {
         if (collecting) return;
         collecting = true;
         logsFinished = false;
+        logsFinishOk = false;
+        logsFinishError = null;
+        logsPendingZip = null;
         if (logsDetail != null) {
             logsDetail.setText(R.string.logs_collecting);
             logsDetail.setTextColor(GREY);
@@ -3270,9 +3372,12 @@ public final class SettingsActivity extends Activity {
                 logsFinished = true;
                 logsFinishOk = z != null;
                 logsFinishError = err;
-                if (isFinishing() || isDestroyed()) return;
-                if (logsDetail != null) applyLogsResult(logsDetail);
-                if (z != null) LogShare.share(this, z);
+                logsPendingZip = z;
+                SettingsActivity target = activeInstance();
+                if (target != null && target.page == Page.SUPPORT) {
+                    if (target.logsDetail != null) target.applyLogsResult(target.logsDetail);
+                    deliverPendingLogShare(target);
+                }
             });
         }, "logs").start();
     }

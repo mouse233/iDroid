@@ -203,13 +203,11 @@ final class Ui {
      * the full walk per insert is O(n²) drawable allocations on the UI thread; posting one
      * coalesced update per group makes the whole page build O(n).
      */
-    private static final int GROUP_SHAPES_TAG = 0x7f0b0001;
-
     private void scheduleGroupShapes(LinearLayout group) {
-        if (Boolean.TRUE.equals(group.getTag(GROUP_SHAPES_TAG))) return;
-        group.setTag(GROUP_SHAPES_TAG, Boolean.TRUE);
+        if (Boolean.TRUE.equals(group.getTag(R.id.tag_group_shapes))) return;
+        group.setTag(R.id.tag_group_shapes, Boolean.TRUE);
         group.post(() -> {
-            group.setTag(GROUP_SHAPES_TAG, null);
+            group.setTag(R.id.tag_group_shapes, null);
             updateGroupShapes(group);
         });
     }

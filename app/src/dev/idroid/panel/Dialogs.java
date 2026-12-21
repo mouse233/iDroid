@@ -245,7 +245,6 @@ final class Dialogs {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             content.addView(bodyScroll, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            updateBodyLimit();
 
             positive = button(b.positive, DialogInterface.BUTTON_POSITIVE, true);
             neutral = button(b.neutral, DialogInterface.BUTTON_NEUTRAL, false);
@@ -266,6 +265,7 @@ final class Dialogs {
             } else {
                 buttonBar = null;
             }
+            updateBodyLimit();
 
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
