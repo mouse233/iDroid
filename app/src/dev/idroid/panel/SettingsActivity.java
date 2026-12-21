@@ -64,6 +64,7 @@ public final class SettingsActivity extends Activity {
     private final java.util.Map<Integer, String> searchTranslationCache = new java.util.HashMap<>();
     private java.util.List<android.content.res.Resources> searchLocaleResources;
     private int appliedThemeMode = ThemePrefs.SYSTEM;
+    private String appliedModel;
     private String textAsset;  // the TEXT page's: an asset of the APK (the licenses)
     private String hint;       // a choice just made, said under the card it belongs to
     private boolean showDesktopSetup;
@@ -149,6 +150,12 @@ public final class SettingsActivity extends Activity {
             recreate();
             return;
         }
+        if (!isFinishing() && appliedModel != null
+                && !appliedModel.equals(Device.current(this).model)) {
+            if (!available(page)) finish();
+            else recreate();
+            return;
+        }
         if (rebuildIcons != null && rebuildIcons.isChecked() != panelPrefs.getBoolean(
                 IconCache.REBUILD + Device.current(this).model, false)) render();
         if (resumedOnce && page == Page.HARDWARE && Device.current(this) == Device.PHONE
@@ -178,7 +185,7 @@ public final class SettingsActivity extends Activity {
         if (crashes != null) crashes.dismiss();
         super.onStop();
     }
-    private boolean checking, collecting, shuttingDown;
+    private static boolean checking, collecting, shuttingDown;
 
     @Override
     protected void onActivityResult(int request, int result, android.content.Intent data) {
@@ -197,6 +204,7 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        appliedModel = Device.current(this).model;
         WindowBrightness.apply(this);
         ui = new Ui(this);
         WHITE = ui.textPrimary;
