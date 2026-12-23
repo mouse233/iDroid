@@ -2064,9 +2064,14 @@ public final class SettingsActivity extends Activity {
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.2f))
                 .start();
         android.view.ViewGroup.LayoutParams lp = thumb.getLayoutParams();
-        if (lp.width != target.getWidth() || lp.height != target.getHeight()) {
+        View row = target.getParent() instanceof View ? (View) target.getParent() : null;
+        int fullHeight = row != null
+                ? row.getHeight() - row.getPaddingTop() - row.getPaddingBottom()
+                : target.getHeight();
+        int targetHeight = Math.max(target.getHeight(), fullHeight);
+        if (lp.width != target.getWidth() || lp.height != targetHeight) {
             lp.width = target.getWidth();
-            lp.height = target.getHeight();
+            lp.height = targetHeight;
             thumb.setLayoutParams(lp);
         }
     }
