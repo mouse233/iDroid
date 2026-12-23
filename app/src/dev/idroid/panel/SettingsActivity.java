@@ -368,6 +368,7 @@ public final class SettingsActivity extends Activity {
             if (!available(page)) page = Page.MAIN;
             textAsset = saved.getString("text");
             showDesktopSetup = saved.getBoolean("desktop_setup", false);
+            homeQuery = saved.getString("home_query", "");
         } else {
             Intent intent = getIntent();
             if (intent != null && intent.hasExtra(EXTRA_PAGE)) {
@@ -401,6 +402,7 @@ public final class SettingsActivity extends Activity {
         out.putString("page", page.name());
         out.putString("text", textAsset);
         out.putBoolean("desktop_setup", showDesktopSetup);
+        if (page == Page.MAIN) out.putString("home_query", homeQuery);
     }
 
     private void goBack() {
