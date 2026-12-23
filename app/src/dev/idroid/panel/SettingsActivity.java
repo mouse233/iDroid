@@ -1988,7 +1988,7 @@ public final class SettingsActivity extends Activity {
             item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             item.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             item.setContentDescription(labels[i]);
-            item.setTextColor(i == current ? ui.bg : ui.textSecondary);
+            item.setTextColor(i == current ? ui.onAccent : ui.textSecondary);
             android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
                     ColorStateList.valueOf(rippleColor), null,
                     new android.graphics.drawable.ColorDrawable(Color.WHITE));
@@ -2050,7 +2050,7 @@ public final class SettingsActivity extends Activity {
     private void animateThemeText(TextView[] items, int selected) {
         for (int i = 0; i < items.length; i++) {
             final TextView item = items[i];
-            int target = i == selected ? ui.bg : ui.textSecondary;
+            int target = i == selected ? ui.onAccent : ui.textSecondary;
             android.animation.ValueAnimator color = android.animation.ValueAnimator.ofArgb(
                     item.getCurrentTextColor(), target);
             color.setDuration(130);
@@ -2777,7 +2777,7 @@ public final class SettingsActivity extends Activity {
             pill.setSingleLine(true);
             pill.setTextSize(11);
             pill.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            pill.setTextColor(active ? Color.BLACK : GREY);
+            pill.setTextColor(active ? ui.onAccent : GREY);
             pill.setPadding(dp(7), dp(4), dp(7), dp(4));
             if (active) {
                 GradientDrawable pillBg = new GradientDrawable();
